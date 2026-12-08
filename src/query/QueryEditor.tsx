@@ -47,6 +47,19 @@ const toSegmentItem = (item: SelectableValue<PIWebAPISelectableValue>): Selectab
   };
 };
 
+/** The attribute (or PI point) segments of the attribute names of a target, e.g. `Level;${attr}`. */
+const targetAttributes = (names: string[]): Array<SelectableValue<PIWebAPISelectableValue>> =>
+  names
+    .filter((name) => name !== '')
+    .map((name) => ({
+      label: name,
+      value: {
+        type: name.match(/\${\w+}/gi) ? 'template' : undefined,
+        value: name,
+        expandable: false,
+      },
+    }));
+
 const CustomLabelComponent = (props: any) => {
   if (props.value) {
     return (
@@ -619,19 +632,7 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
           },
         });
       });
-      each(splitAttributes, (item, _) => {
-        if (item !== '') {
-          // set current value
-          attributesArray.push({
-            label: item,
-            value: {
-              type: item.match(/\${\w+}/gi) ? 'template' : undefined,
-              value: item,
-              expandable: false,
-            },
-          });
-        }
-      });
+      attributesArray.push(...targetAttributes(splitAttributes));
       return this.getElementSegments(splitElements.length + 1, segmentsArray).then((elements) => {
         if (elements.length > 0) {
           segmentsArray.push({
@@ -690,9 +691,14 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
       path: this.getSegmentPathUpTo(segments.slice(0), segments.length),
       type: 'attributes',
     };
+    const generation = this.loadGeneration;
+    const current = () => generation === this.loadGeneration;
     return datasource
       .metricFindQuery(findQuery, Object.assign(data?.request?.scopedVars ?? {}, { isPiPoint: false }))
       .then((attributesResponse: any) => {
+        if (!current()) {
+          return;
+        }
         const availableAttributes: any = {};
         each(attributesResponse, (attribute: any) => {
           availableAttributes[attribute.Path.substring(attribute.Path.indexOf('|') + 1)] = attribute.WebId;
@@ -701,10 +707,13 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
         this.setError(undefined);
       })
       .catch((err: any) => {
+        if (!current()) {
+          return;
+        }
         this.availableAttributes = {};
         this.setError(err);
       })
-      .then(() => this.attributeChangeValue(attributes));
+      .then(() => (current() ? this.attributeChangeValue(attributes) : undefined));
   }
 
   /** Shows the error of a failed PI Web API lookup, or clears it. */
@@ -754,18 +763,7 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
           },
         });
       });
-      each(splitAttributes, function (item, index) {
-        if (item !== '') {
-          attributes.push({
-            label: item,
-            value: {
-              type: item.match(/\${\w+}/gi) ? 'template' : undefined,
-              value: item,
-              expandable: false,
-            },
-          });
-        }
-      });
+      attributes = targetAttributes(splitAttributes);
       this.getElementSegments(splitElements.length + 1, segments)
         .then((elements) => {
           if (elements.length > 0) {
@@ -872,6 +870,7 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
     isPiPoint: boolean,
     cb?: (() => void) | undefined
   ) => {
+    const generation = this.loadGeneration;
     this.setState(
       {
         segments: segmentsArray,
@@ -884,7 +883,8 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
           ? Promise.resolve()
           : this.checkAttributeSegments(attributesArray, this.state.segments);
         loaded.then(() => {
-          if (cb) {
+          // a lookup that answers after the query was switched (e.g. to PI points) must not restore the old query
+          if (cb && generation === this.loadGeneration) {
             cb();
           }
         });
@@ -894,6 +894,9 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
 
   // React action when component is initialized/updated
   scopedVarsDone = false;
+  // loadGeneration changes when the editor loads the query and when "Is Pi Point?" changes: the PI Web API lookups
+  // started before are then out of date, and their late answers are ignored
+  loadGeneration = 0;
   componentDidMount = () => {
     this.initialLoad(false);
   };
@@ -907,6 +910,7 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
   };
 
   initialLoad = (force: boolean) => {
+    const generation = ++this.loadGeneration;
     const migrated = migrateQuery(this.props.query);
     const query = migrated === this.props.query ? migrated : this.withVersion(migrated);
     if (query !== this.props.query) {
@@ -926,7 +930,9 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
         // Build query from target
         this.buildFromTarget(query, segmentsArray, attributesArray)
           .then((_segmentsArray) => {
-            this.updateArray(_segmentsArray, attributesArray, summariesArray, false);
+            if (generation === this.loadGeneration) {
+              this.updateArray(_segmentsArray, attributesArray, summariesArray, false);
+            }
           })
           .catch((e) => console.error(e));
         return;
@@ -938,9 +944,15 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
         segmentsArray = this.checkPiServer();
       }
       this.piServer = segmentsArray.filter((s) => s.label);
+      if (!query.attributes?.length && query.target) {
+        // a query with the target only (provisioned, written by hand or sent through the API): read its PI points,
+        // or the target would be rebuilt without them
+        attributesArray = targetAttributes(query.target.split(';').slice(1));
+      }
     }
+    const opened = attributesArray.length && !query.attributes?.length ? { ...query, attributes: attributesArray } : query;
     this.updateArray(segmentsArray, attributesArray, summariesArray, !!isPiPoint, () => {
-      this.onChange(query, false);
+      this.onChange(opened, false);
     });
   };
 
@@ -1006,6 +1018,7 @@ export class PIWebAPIQueryEditor extends PureComponent<Props, State> {
   onIsPiPointChange = (event: React.SyntheticEvent<HTMLInputElement>) => {
     const { query: queryChange } = this.props;
     const isPiPoint = !queryChange.isPiPoint;
+    this.loadGeneration++; // the lookups of the other mode are out of date
     this.piServer = isPiPoint ? this.checkPiServer().filter((s) => s.label) : [];
     this.setState(
       {
