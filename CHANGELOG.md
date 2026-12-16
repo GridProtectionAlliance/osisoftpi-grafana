@@ -65,7 +65,7 @@
 - Fewer lookups and allocations per query: no batch request is sent when every query is invalid, and the WebID metadata is read once per series
 - Minimum supported Grafana version is now 11.6.0; tested against Grafana 11.6, 12.x and 13.x
 - Updated plugin scaffolding to `@grafana/create-plugin` 7.11 (dynamic public path, subresource integrity, ESLint 9)
-- Updated frontend packages to `@grafana/*` 13.1 and `@grafana/plugin-ui` 0.17.4, and the backend to `grafana-plugin-sdk-go` v0.297.0 (requires Go 1.27)
+- Updated frontend packages to `@grafana/*` 13.1 and `@grafana/plugin-ui` 0.17.4, and the backend to `grafana-plugin-sdk-go` v0.303.1 (requires Go 1.27)
 - Replaced deprecated `LegacyForms` fields in the configuration page
 - Replaced deprecated `DataSourceHttpSettings` with `@grafana/plugin-ui` connection, authentication and advanced HTTP settings
 - Replaced deprecated `AsyncSelect` with `Combobox` in the annotations editor
